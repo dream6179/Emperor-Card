@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>《皇帝牌》圖標與 OG 封面圖產生器 (gen-assets.html)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700&family=Noto+Sans+TC:wght@700;900&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 20px 48px;
+      background: #131822;
+      color: #F8FAFC;
+      font-family: 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+    }
+    .wrap {
+      max-width: 1080px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid #2E3A52;
+    }
+    h1 { margin: 0; font-size: 1.4rem; }
+    p { margin: 4px 0 0; color: #94A3B8; font-size: 0.9rem; }
+    .btn {
+      border: 1px solid #FCD34D;
+      background: linear-gradient(180deg, #FBBF24 0%, #D97706 100%);
+      color: #131822;
+      font-weight: 900;
+      padding: 10px 18px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 0.92rem;
+    }
+    .btn-sub {
+      border: 1px solid #465878;
+      background: #273247;
+      color: #F8FAFC;
+      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 20px;
+    }
+    .card {
+      background: #1C2433;
+      border: 1px solid #2E3A52;
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card-full {
+      grid-column: 1 / -1;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .card-title { font-weight: 700; font-size: 0.95rem; }
+    .card-dim { font-family: 'JetBrains Mono', monospace; color: #94A3B8; font-size: 0.8rem; }
+    canvas {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      border-radius: 12px;
+      border: 1px solid #2E3A52;
+      background: #131822;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>《皇帝牌》PWA 圖標與社群封面圖產生器</h1>
+        <p>一鍵渲染並匯出 <code>icon-192.png</code>、<code>icon-512.png</code> 與 <code>og-cover.png</code> (1200×630)</p>
+      </div>
+      <button id="btn-download-all" class="btn" type="button">一鍵下載全部圖檔</button>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">icon-192.png</span>
+          <span class="card-dim">192 × 192</span>
+        </div>
+        <canvas id="canvas-192" width="192" height="192"></canvas>
+        <button class="btn-sub" type="button" data-download="canvas-192" data-name="icon-192.png">下載 icon-192.png</button>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">icon-512.png (含 Maskable 安全區)</span>
+          <span class="card-dim">512 × 512</span>
+        </div>
+        <canvas id="canvas-512" width="512" height="512"></canvas>
+        <button class="btn-sub" type="button" data-download="canvas-512" data-name="icon-512.png">下載 icon-512.png</button>
+      </div>
+
+      <div class="card card-full">
+        <div class="card-head">
+          <span class="card-title">og-cover.png (LINE / Discord / 巴哈姆特分享預覽圖)</span>
+          <span class="card-dim">1200 × 630</span>
+        </div>
+        <canvas id="canvas-og" width="1200" height="630"></canvas>
+        <button class="btn-sub" type="button" data-download="canvas-og" data-name="og-cover.png">下載 og-cover.png</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function roundRectPath(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    function drawEmblem(ctx, cx, cy, scale) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(scale, scale);
+
+      // Card badge frame
+      roundRectPath(ctx, -104, -124, 208, 248, 22);
+      const cardGrad = ctx.createLinearGradient(0, -124, 0, 124);
+      cardGrad.addColorStop(0, '#243045');
+      cardGrad.addColorStop(1, '#192232');
+      ctx.fillStyle = cardGrad;
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#3B4B68';
+      ctx.stroke();
+
+      // Inner luminous hairline
+      roundRectPath(ctx, -92, -112, 184, 224, 15);
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.16)';
+      ctx.stroke();
+
+      // Neon Magenta Interlocking Chains (#F43F5E) behind/crossing crown
+      ctx.save();
+      ctx.strokeStyle = '#F43F5E';
+      ctx.lineWidth = 11;
+      ctx.shadowColor = 'rgba(244, 63, 94, 0.45)';
+      ctx.shadowBlur = 16;
+
+      // Left chain link
+      ctx.save();
+      ctx.translate(-34, 34);
+      ctx.rotate(-0.56);
+      roundRectPath(ctx, -38, -16, 76, 32, 16);
+      ctx.stroke();
+      ctx.restore();
+
+      // Right chain link
+      ctx.save();
+      ctx.translate(34, 34);
+      ctx.rotate(0.56);
+      roundRectPath(ctx, -38, -16, 76, 32, 16);
+      ctx.stroke();
+      ctx.restore();
+
+      // Center crossing link
+      roundRectPath(ctx, -32, 20, 64, 28, 14);
+      ctx.stroke();
+      ctx.restore();
+
+      // Amber Gold Geometric Crown (#FBBF24)
+      ctx.save();
+      ctx.shadowColor = 'rgba(251, 191, 36, 0.4)';
+      ctx.shadowBlur = 18;
+      ctx.beginPath();
+      ctx.moveTo(-64, 6);
+      ctx.lineTo(-54, -56);
+      ctx.lineTo(-22, -24);
+      ctx.lineTo(0, -72);
+      ctx.lineTo(22, -24);
+      ctx.lineTo(54, -56);
+      ctx.lineTo(64, 6);
+      ctx.closePath();
+
+      const crownGrad = ctx.createLinearGradient(0, -72, 0, 12);
+      crownGrad.addColorStop(0, '#FDE68A');
+      crownGrad.addColorStop(0.55, '#FBBF24');
+      crownGrad.addColorStop(1, '#D97706');
+      ctx.fillStyle = crownGrad;
+      ctx.fill();
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = '#FEF3C7';
+      ctx.stroke();
+
+      // Crown base bar
+      roundRectPath(ctx, -58, 12, 116, 15, 6);
+      ctx.fillStyle = '#FBBF24';
+      ctx.fill();
+
+      // Center diamond jewel
+      ctx.beginPath();
+      ctx.moveTo(0, -34);
+      ctx.lineTo(11, -18);
+      ctx.lineTo(0, -2);
+      ctx.lineTo(-11, -18);
+      ctx.closePath();
+      ctx.fillStyle = '#131822';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#FEF3C7';
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.restore();
+    }
+
+    function renderIcon(canvas) {
+      const ctx = canvas.getContext('2d');
+      const s = canvas.width;
+      ctx.clearRect(0, 0, s, s);
+
+      // Deep slate blue-gray background (#131822)
+      ctx.fillStyle = '#131822';
+      ctx.fillRect(0, 0, s, s);
+
+      // Subtle rounded panel inside
+      const pad = s * 0.05;
+      const rad = s * 0.18;
+      roundRectPath(ctx, pad, pad, s - pad * 2, s - pad * 2, rad);
+      const bgGrad = ctx.createRadialGradient(s * 0.5, s * 0.34, s * 0.06, s * 0.5, s * 0.5, s * 0.62);
+      bgGrad.addColorStop(0, '#232F44');
+      bgGrad.addColorStop(1, '#131822');
+      ctx.fillStyle = bgGrad;
+      ctx.fill();
+      ctx.lineWidth = Math.max(2, s * 0.008);
+      ctx.strokeStyle = '#2E3A52';
+      ctx.stroke();
+
+      // Draw card emblem (kept inside 80% safe zone for maskable icons)
+      drawEmblem(ctx, s * 0.5, s * 0.41, s / 540);
+
+      // Bold "皇帝牌" title below emblem
+      ctx.save();
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = `900 ${Math.round(s * 0.145)}px "Noto Sans TC", "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = 'rgba(11, 16, 26, 0.7)';
+      ctx.shadowBlur = s * 0.025;
+      ctx.fillText('皇帝牌', s * 0.5, s * 0.79);
+      ctx.restore();
+    }
+
+    function renderOgCover(canvas) {
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      // Background gradient (#131822 -> #1C2433)
+      const bg = ctx.createRadialGradient(w * 0.32, h * 0.48, 40, w * 0.5, h * 0.5, w * 0.75);
+      bg.addColorStop(0, '#243148');
+      bg.addColorStop(0.55, '#192130');
+      bg.addColorStop(1, '#131822');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Frame border
+      roundRectPath(ctx, 28, 28, w - 56, h - 56, 28);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#2E3A52';
+      ctx.stroke();
+
+      // Left centerpiece emblem
+      drawEmblem(ctx, 280, 315, 1.55);
+
+      // Right typography block
+      ctx.save();
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+
+      ctx.fillStyle = '#FBBF24';
+      ctx.font = '700 22px "JetBrains Mono", monospace';
+      ctx.fillText('E-CARD // PSYCHOLOGICAL DUEL', 490, 210);
+
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = '900 104px "Noto Sans TC", "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif';
+      ctx.fillText('皇帝牌', 486, 330);
+
+      ctx.fillStyle = '#CBD5E1';
+      ctx.font = '700 30px "Noto Sans TC", "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif';
+      ctx.fillText('免下載、開網址即玩的 1v1 極限心理博弈', 490, 398);
+
+      // Three rule pills
+      const pills = [
+        { text: '皇帝勝平民 +1', color: '#FBBF24', x: 490 },
+        { text: '奴隸逆轉勝 +5', color: '#F43F5E', x: 715 },
+        { text: '4 碼房號即時連線', color: '#94A3B8', x: 940 },
+      ];
+      pills.forEach((p) => {
+        roundRectPath(ctx, p.x, 444, 206, 48, 12);
+        ctx.fillStyle = '#273247';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = p.color;
+        ctx.stroke();
+
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = '700 20px "Noto Sans TC", "Noto Sans CJK TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(p.text, p.x + 103, 468);
+      });
+
+      ctx.restore();
+    }
+
+    function downloadCanvas(canvasId, filename) {
+      const canvas = document.getElementById(canvasId);
+      const link = document.createElement('a');
+      link.download = filename;
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    }
+
+    function renderAll() {
+      renderIcon(document.getElementById('canvas-192'));
+      renderIcon(document.getElementById('canvas-512'));
+      renderOgCover(document.getElementById('canvas-og'));
+      window.__ASSETS_READY__ = true;
+    }
+
+    document.querySelectorAll('[data-download]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        downloadCanvas(btn.dataset.download, btn.dataset.name);
+      });
+    });
+
+    document.getElementById('btn-download-all').addEventListener('click', () => {
+      downloadCanvas('canvas-192', 'icon-192.png');
+      setTimeout(() => downloadCanvas('canvas-512', 'icon-512.png'), 250);
+      setTimeout(() => downloadCanvas('canvas-og', 'og-cover.png'), 500);
+    });
+
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(renderAll);
+    } else {
+      window.addEventListener('load', renderAll);
+    }
+  </script>
+</body>
+</html>

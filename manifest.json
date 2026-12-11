@@ -1,0 +1,32 @@
+{
+  "name": "皇帝牌 - 心理博弈對決",
+  "short_name": "皇帝牌",
+  "description": "免下載、開網址即玩的 1v1 心理戰卡牌遊戲。皇帝、平民、奴隸的極限讀心對決！",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#131822",
+  "theme_color": "#1C2433",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
