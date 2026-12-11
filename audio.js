@@ -1,9 +1,16 @@
 /**
- * 《皇帝牌》Web Audio API 純程式合成音效與懸疑 BGM 模組 (audio.js)
+ * 《皇帝牌》Web Audio API 音訊引擎模組 (audio.js)
  *
- * 零外部音訊檔依賴：
- * - 低頻懸疑審訊室 BGM（深沉無人聲 Drone + 微弱濾波脈衝）
- * - SFX：select、lock、tick（心跳倒數）、flip、draw、swap、win_normal、win_slave、lose
+ * BGM 外部音檔播放架構：
+ * - 透過 fetch + decodeAudioData + AudioBufferSourceNode 搭配獨立 bgmGainNode
+ *   播放 assets/bgm_lobby.mp3（首頁／等待室）與 assets/bgm_battle.mp3（對戰中），
+ *   確保 iOS Safari 上的 BGM 音量滑桿可即時控制音量。
+ * - 曲目切換時以 linearRampToValueAtTime 執行 0.6 秒平滑淡出／淡入，避免爆音。
+ * - 決勝局（第 10～12 局）將 bgm_battle 的 playbackRate 平滑拉高至 1.06，結束或回首頁恢復 1.0。
+ * - 首次使用者互動後才非同步載入音檔；若載入／解碼失敗則自動無痛降級為純程式合成低音脈動。
+ *
+ * SFX 合成音效（完整保留）：
+ * - select、lock、tick（心跳倒數）、flip、draw、swap、win_normal、win_slave、lose
  * - 音量設定即時同步寫入 localStorage (key: emperor_card_settings)
  */
 
@@ -15,6 +22,17 @@
     bgmVolume: 0.45,
     sfxVolume: 0.75,
   };
+
+  const BGM_TRACKS = {
+    lobby: './assets/bgm_lobby.mp3',
+    battle: './assets/bgm_battle.mp3',
+  };
+
+  const BGM_FADE_SEC = 0.6;
+  const BGM_NORMAL_RATE = 1.0;
+  const BGM_URGENT_RATE = 1.06;
+  const RATE_RAMP_SEC = 0.6;
+  const FALLBACK_SYNTH_ATTENUATION = 0.28;
 
   function clamp01(v, fallback) {
     const n = Number(v);
@@ -52,17 +70,58 @@
     }
   }
 
+  /**
+   * 同時相容新版 Promise 與舊版 iOS Safari Callback 介面的 decodeAudioData
+   */
+  function decodeAudioDataCompat(ctx, arrayBuffer) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (fn, arg) => {
+        if (settled) return;
+        settled = true;
+        fn(arg);
+      };
+      try {
+        const ret = ctx.decodeAudioData(
+          arrayBuffer,
+          (decoded) => done(resolve, decoded),
+          (err) => done(reject, err || new Error('decodeAudioData failed'))
+        );
+        if (ret && typeof ret.then === 'function') {
+          ret.then(
+            (decoded) => done(resolve, decoded),
+            (err) => done(reject, err)
+          );
+        }
+      } catch (err) {
+        done(reject, err);
+      }
+    });
+  }
+
   class SoundEngine {
     constructor() {
       this.settings = loadSettings();
       this.ctx = null;
       this.masterGain = null;
-      this.bgmGain = null;
+      this.bgmGainNode = null;
       this.sfxGain = null;
-      this.bgmNodes = null;
-      this.bgmRunning = false;
-      this.bgmPulseTimer = null;
+
+      // BGM state
       this.unlocked = false;
+      this.hasUserInteracted = false;
+      this.bgmRunning = false;
+      this.desiredTrack = null; // 'lobby' | 'battle' | null
+      this.urgentMode = false;
+      this.switchSeq = 0;
+
+      // Active BGM voice: { type: 'buffer'|'synth', trackName, fadeGain, source?, cleanup }
+      this.activeBgm = null;
+
+      // Lazy-loaded decoded AudioBuffer cache
+      this.buffers = Object.create(null);
+      this.loadingPromises = Object.create(null);
+      this.failedTracks = new Set();
     }
 
     ensureContext() {
@@ -78,28 +137,35 @@
 
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 1.0;
+      this.masterGain.gain.setValueAtTime(1.0, this.ctx.currentTime);
       this.masterGain.connect(this.ctx.destination);
 
-      this.bgmGain = this.ctx.createGain();
-      this.bgmGain.gain.value = this.settings.bgmVolume * 0.28;
-      this.bgmGain.connect(this.masterGain);
+      // 獨立 bgmGainNode：確保 iOS Safari 上的音量滑桿完全受 Web Audio 控制
+      this.bgmGainNode = this.ctx.createGain();
+      this.bgmGainNode.gain.setValueAtTime(this.settings.bgmVolume, this.ctx.currentTime);
+      this.bgmGainNode.connect(this.masterGain);
 
       this.sfxGain = this.ctx.createGain();
-      this.sfxGain.gain.value = this.settings.sfxVolume;
+      this.sfxGain.gain.setValueAtTime(this.settings.sfxVolume, this.ctx.currentTime);
       this.sfxGain.connect(this.masterGain);
 
       this.unlocked = true;
       return this.ctx;
     }
 
+    /**
+     * 於首次使用者互動時呼叫：解鎖 AudioContext 並開始非同步背景載入音檔
+     */
     unlock() {
+      this.hasUserInteracted = true;
       const ctx = this.ensureContext();
       if (ctx && ctx.state === 'suspended') {
         ctx.resume().catch(() => {});
       }
-      if (this.bgmRunning && !this.bgmNodes) {
-        this._createBgmGraph();
+
+      // 若已預定要播某首 BGM 但先前尚未解鎖，現在立即啟動
+      if (this.bgmRunning && this.desiredTrack && !this.activeBgm) {
+        this._transitionToTrack(this.desiredTrack);
       }
     }
 
@@ -110,8 +176,11 @@
     setBgmVolume(vol) {
       this.settings.bgmVolume = clamp01(vol, DEFAULT_SETTINGS.bgmVolume);
       saveSettings(this.settings);
-      if (this.bgmGain && this.ctx) {
-        this.bgmGain.gain.setTargetAtTime(this.settings.bgmVolume * 0.28, this.ctx.currentTime, 0.06);
+      if (this.bgmGainNode && this.ctx) {
+        const now = this.ctx.currentTime;
+        this.bgmGainNode.gain.cancelScheduledValues(now);
+        this.bgmGainNode.gain.setValueAtTime(this.bgmGainNode.gain.value, now);
+        this.bgmGainNode.gain.linearRampToValueAtTime(this.settings.bgmVolume, now + 0.04);
       }
     }
 
@@ -119,64 +188,250 @@
       this.settings.sfxVolume = clamp01(vol, DEFAULT_SETTINGS.sfxVolume);
       saveSettings(this.settings);
       if (this.sfxGain && this.ctx) {
-        this.sfxGain.gain.setTargetAtTime(this.settings.sfxVolume, this.ctx.currentTime, 0.03);
+        const now = this.ctx.currentTime;
+        this.sfxGain.gain.cancelScheduledValues(now);
+        this.sfxGain.gain.setValueAtTime(this.sfxGain.gain.value, now);
+        this.sfxGain.gain.linearRampToValueAtTime(this.settings.sfxVolume, now + 0.03);
       }
     }
 
-    startBgm() {
+    /**
+     * 播放或平滑切換 BGM 曲目 ('lobby' | 'battle')
+     */
+    playBgm(trackName = 'lobby') {
+      const normalized = BGM_TRACKS[trackName] ? trackName : 'lobby';
       this.bgmRunning = true;
+
+      // 離開對戰曲時自動重置加速旗標
+      if (normalized !== 'battle') {
+        this.urgentMode = false;
+      }
+
+      // 若同一首曲目已在播放中（或已排程切往同一首），不重頭播放
+      if (this.desiredTrack === normalized && this.activeBgm && this.activeBgm.trackName === normalized) {
+        return;
+      }
+
+      this.desiredTrack = normalized;
+
+      if (!this.hasUserInteracted) {
+        // 等待首次使用者互動後再解鎖並載入音檔
+        return;
+      }
+
       const ctx = this.ensureContext();
       if (!ctx) return;
-      if (!this.bgmNodes) {
-        this._createBgmGraph();
-      }
+
+      this._transitionToTrack(normalized);
     }
 
+    /**
+     * 向下相容別名（預設進入對戰時呼叫 startBgm）
+     */
+    startBgm(trackName = 'battle') {
+      this.playBgm(trackName);
+    }
+
+    /**
+     * 停止 BGM（以 0.6 秒淡出並重置播放速率為 1.0）
+     */
     stopBgm() {
       this.bgmRunning = false;
-      if (this.bgmPulseTimer) {
-        clearInterval(this.bgmPulseTimer);
-        this.bgmPulseTimer = null;
-      }
-      if (this.bgmNodes) {
-        try {
-          this.bgmNodes.osc1.stop();
-          this.bgmNodes.osc2.stop();
-          this.bgmNodes.lfo.stop();
-        } catch (_) {}
-        this.bgmNodes = null;
+      this.desiredTrack = null;
+      this.urgentMode = false;
+      this.switchSeq += 1;
+
+      if (this.activeBgm) {
+        const outgoing = this.activeBgm;
+        this.activeBgm = null;
+        this._fadeOutVoice(outgoing, BGM_FADE_SEC);
       }
     }
 
-    _createBgmGraph() {
-      if (!this.ctx || this.bgmNodes) return;
+    /**
+     * 決勝局動態加速控制：
+     * - 第 10～12 局傳入 true -> 平滑拉高 bgm_battle playbackRate 至 1.06
+     * - 結束、回首頁或非決勝局傳入 false -> 平滑恢復 1.0
+     */
+    setBgmUrgent(isUrgent) {
+      const nextUrgent = Boolean(isUrgent);
+      this.urgentMode = nextUrgent;
+
+      if (!this.ctx || !this.activeBgm) return;
+
+      const targetRate =
+        this.activeBgm.trackName === 'battle' && nextUrgent
+          ? BGM_URGENT_RATE
+          : BGM_NORMAL_RATE;
+
+      if (this.activeBgm.type === 'buffer' && this.activeBgm.source) {
+        const now = this.ctx.currentTime;
+        const rateParam = this.activeBgm.source.playbackRate;
+        rateParam.cancelScheduledValues(now);
+        rateParam.setValueAtTime(rateParam.value, now);
+        rateParam.linearRampToValueAtTime(targetRate, now + RATE_RAMP_SEC);
+      } else if (this.activeBgm.type === 'synth' && typeof this.activeBgm.setUrgent === 'function') {
+        this.activeBgm.setUrgent(this.activeBgm.trackName === 'battle' && nextUrgent);
+      }
+    }
+
+    /**
+     * 首次互動後非同步載入並解碼音檔；失敗時回傳 null 觸發靜默降級
+     */
+    async _loadTrackBuffer(trackName) {
+      if (this.buffers[trackName]) {
+        return this.buffers[trackName];
+      }
+      if (this.failedTracks.has(trackName)) {
+        return null;
+      }
+      if (this.loadingPromises[trackName]) {
+        return this.loadingPromises[trackName];
+      }
+
+      const url = BGM_TRACKS[trackName];
+      if (!url || typeof fetch !== 'function') {
+        this.failedTracks.add(trackName);
+        return null;
+      }
+
+      const loadPromise = (async () => {
+        try {
+          const resp = await fetch(url, { cache: 'default' });
+          if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status}`);
+          }
+          const arrayBuffer = await resp.arrayBuffer();
+          const ctx = this.ensureContext();
+          if (!ctx) return null;
+          const audioBuffer = await decodeAudioDataCompat(ctx, arrayBuffer);
+          this.buffers[trackName] = audioBuffer;
+          return audioBuffer;
+        } catch (_) {
+          // 網路異常、檔案不存在或解碼失敗：靜默標記並降級為合成低音脈動
+          this.failedTracks.add(trackName);
+          return null;
+        } finally {
+          delete this.loadingPromises[trackName];
+        }
+      })();
+
+      this.loadingPromises[trackName] = loadPromise;
+      return loadPromise;
+    }
+
+    async _transitionToTrack(trackName) {
+      const seq = ++this.switchSeq;
+      const buffer = await this._loadTrackBuffer(trackName);
+
+      // 若載入期間玩家已切換畫面或停止 BGM，忽略過期回調
+      if (seq !== this.switchSeq || !this.bgmRunning || this.desiredTrack !== trackName) {
+        return;
+      }
+
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+
+      const outgoing = this.activeBgm;
+      let incoming;
+
+      if (buffer) {
+        incoming = this._createBufferVoice(trackName, buffer);
+      } else {
+        // 無痛降級：若目前已經是合成低音脈動，僅更新曲目標記與節奏，或平滑交叉淡入
+        incoming = this._createFallbackSynthVoice(trackName);
+      }
+
+      this.activeBgm = incoming;
+
+      if (outgoing) {
+        this._fadeOutVoice(outgoing, BGM_FADE_SEC);
+      }
+
+      // 預先於背景非同步預載另一首曲目（首次使用者互動後才發生）
+      const otherTrack = trackName === 'lobby' ? 'battle' : 'lobby';
+      if (!this.buffers[otherTrack] && !this.failedTracks.has(otherTrack) && !this.loadingPromises[otherTrack]) {
+        this._loadTrackBuffer(otherTrack).catch(() => {});
+      }
+    }
+
+    _createBufferVoice(trackName, buffer) {
       const ctx = this.ctx;
       const now = ctx.currentTime;
 
-      // Dark interrogation-room drone: low D1 (36.7Hz) + detuned fifth/tritone tension
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+
+      const initialRate =
+        trackName === 'battle' && this.urgentMode ? BGM_URGENT_RATE : BGM_NORMAL_RATE;
+      source.playbackRate.setValueAtTime(initialRate, now);
+
+      const fadeGain = ctx.createGain();
+      fadeGain.gain.setValueAtTime(0.0, now);
+      fadeGain.gain.linearRampToValueAtTime(1.0, now + BGM_FADE_SEC);
+
+      source.connect(fadeGain);
+      fadeGain.connect(this.bgmGainNode);
+      source.start(now);
+
+      return {
+        type: 'buffer',
+        trackName,
+        source,
+        fadeGain,
+        cleanup() {
+          try {
+            source.stop();
+          } catch (_) {}
+          try {
+            source.disconnect();
+            fadeGain.disconnect();
+          } catch (_) {}
+        },
+      };
+    }
+
+    /**
+     * 降級方案：保留原本的程式合成低音懸疑 Drone + 濾波脈動
+     */
+    _createFallbackSynthVoice(trackName) {
+      const ctx = this.ctx;
+      const now = ctx.currentTime;
+      let urgent = trackName === 'battle' && this.urgentMode;
+      let active = true;
+
+      const fadeGain = ctx.createGain();
+      fadeGain.gain.setValueAtTime(0.0, now);
+      fadeGain.gain.linearRampToValueAtTime(1.0, now + BGM_FADE_SEC);
+      fadeGain.connect(this.bgmGainNode);
+
+      const synthBus = ctx.createGain();
+      synthBus.gain.setValueAtTime(FALLBACK_SYNTH_ATTENUATION, now);
+      synthBus.connect(fadeGain);
+
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(165, now);
+      filter.frequency.setValueAtTime(trackName === 'battle' ? 175 : 135, now);
       filter.Q.setValueAtTime(3.2, now);
-      filter.connect(this.bgmGain);
+      filter.connect(synthBus);
 
       const osc1 = ctx.createOscillator();
       osc1.type = 'sawtooth';
-      osc1.frequency.setValueAtTime(46.25, now); // F#1
+      osc1.frequency.setValueAtTime(trackName === 'battle' ? 46.25 : 41.2, now); // F#1 / E1
 
       const osc2 = ctx.createOscillator();
       osc2.type = 'triangle';
-      osc2.frequency.setValueAtTime(69.3, now); // C#2
+      osc2.frequency.setValueAtTime(trackName === 'battle' ? 69.3 : 61.74, now); // C#2 / B1
 
       const osc1Gain = ctx.createGain();
-      osc1Gain.gain.value = 0.42;
+      osc1Gain.gain.setValueAtTime(0.42, now);
       const osc2Gain = ctx.createGain();
-      osc2Gain.gain.value = 0.34;
+      osc2Gain.gain.setValueAtTime(0.34, now);
 
-      // Slow filter breathing LFO
       const lfo = ctx.createOscillator();
       lfo.type = 'sine';
-      lfo.frequency.setValueAtTime(0.14, now);
+      lfo.frequency.setValueAtTime(trackName === 'battle' ? 0.16 : 0.1, now);
       const lfoGain = ctx.createGain();
       lfoGain.gain.setValueAtTime(55, now);
       lfo.connect(lfoGain);
@@ -191,30 +446,83 @@
       osc2.start(now);
       lfo.start(now);
 
-      this.bgmNodes = { osc1, osc2, lfo, filter };
+      let pulseTimer = null;
+      const schedulePulse = () => {
+        if (!active) return;
+        const intervalMs = trackName === 'battle' ? (urgent ? 1850 : 2200) : 2800;
+        pulseTimer = setTimeout(() => {
+          if (!active) return;
+          if (this.ctx && this.ctx.state === 'running' && this.settings.bgmVolume > 0.001) {
+            const t = this.ctx.currentTime;
+            const pulseOsc = this.ctx.createOscillator();
+            const pulseGain = this.ctx.createGain();
+            pulseOsc.type = 'sine';
+            pulseOsc.frequency.setValueAtTime(trackName === 'battle' ? 92.5 : 82.4, t);
+            pulseOsc.frequency.exponentialRampToValueAtTime(46.25, t + 0.55);
 
-      // Subtle low atmospheric pulse every 2.4s
-      this.bgmPulseTimer = setInterval(() => {
-        if (!this.bgmRunning || !this.ctx || this.ctx.state !== 'running' || this.settings.bgmVolume <= 0.001) {
-          return;
-        }
-        const t = this.ctx.currentTime;
-        const pulseOsc = this.ctx.createOscillator();
-        const pulseGain = this.ctx.createGain();
-        pulseOsc.type = 'sine';
-        pulseOsc.frequency.setValueAtTime(92.5, t);
-        pulseOsc.frequency.exponentialRampToValueAtTime(46.25, t + 0.55);
+            pulseGain.gain.setValueAtTime(0.0001, t);
+            pulseGain.gain.linearRampToValueAtTime(0.32, t + 0.04);
+            pulseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.65);
 
-        pulseGain.gain.setValueAtTime(0.0001, t);
-        pulseGain.gain.linearRampToValueAtTime(0.32, t + 0.04);
-        pulseGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.65);
+            pulseOsc.connect(pulseGain);
+            pulseGain.connect(synthBus);
+            pulseOsc.start(t);
+            pulseOsc.stop(t + 0.68);
+          }
+          schedulePulse();
+        }, intervalMs);
+      };
+      schedulePulse();
 
-        pulseOsc.connect(pulseGain);
-        pulseGain.connect(this.bgmGain);
-        pulseOsc.start(t);
-        pulseOsc.stop(t + 0.68);
-      }, 2400);
+      return {
+        type: 'synth',
+        trackName,
+        fadeGain,
+        setUrgent(flag) {
+          urgent = Boolean(flag);
+          if (active && ctx) {
+            const t = ctx.currentTime;
+            lfo.frequency.setTargetAtTime(urgent ? 0.24 : 0.16, t, 0.2);
+          }
+        },
+        cleanup() {
+          active = false;
+          if (pulseTimer) {
+            clearTimeout(pulseTimer);
+            pulseTimer = null;
+          }
+          try {
+            osc1.stop();
+            osc2.stop();
+            lfo.stop();
+          } catch (_) {}
+          try {
+            osc1.disconnect();
+            osc2.disconnect();
+            lfo.disconnect();
+            filter.disconnect();
+            synthBus.disconnect();
+            fadeGain.disconnect();
+          } catch (_) {}
+        },
+      };
     }
+
+    _fadeOutVoice(voice, fadeSec) {
+      if (!voice) return;
+      if (this.ctx && voice.fadeGain) {
+        const now = this.ctx.currentTime;
+        const g = voice.fadeGain.gain;
+        g.cancelScheduledValues(now);
+        g.setValueAtTime(g.value, now);
+        g.linearRampToValueAtTime(0.0, now + fadeSec);
+        setTimeout(() => voice.cleanup(), Math.ceil((fadeSec + 0.08) * 1000));
+      } else {
+        voice.cleanup();
+      }
+    }
+
+    // ==================== SFX 合成音效（完整保留） ====================
 
     _createNoiseBuffer(durationSec) {
       const ctx = this.ctx;
@@ -286,7 +594,6 @@
 
     _playLock(t) {
       const ctx = this.ctx;
-      // Heavy card thump
       const thump = ctx.createOscillator();
       const thumpGain = ctx.createGain();
       thump.type = 'sine';
@@ -302,7 +609,6 @@
       thump.start(t);
       thump.stop(t + 0.17);
 
-      // Crisp mechanical latch click
       const click = ctx.createOscillator();
       const clickGain = ctx.createGain();
       click.type = 'square';
@@ -321,7 +627,6 @@
 
     _playTick(t) {
       const ctx = this.ctx;
-      // Double heartbeat lub-dub + sharp clock tick for final 5 seconds
       const beats = [
         { offset: 0, freqStart: 96, freqEnd: 42, amp: 0.44, dur: 0.14 },
         { offset: 0.16, freqStart: 82, freqEnd: 38, amp: 0.30, dur: 0.12 },
@@ -343,7 +648,6 @@
         osc.stop(t + b.offset + b.dur + 0.02);
       }
 
-      // Subtle metallic stopwatch tick
       const tick = ctx.createOscillator();
       const tickGain = ctx.createGain();
       tick.type = 'triangle';
@@ -358,7 +662,6 @@
 
     _playFlip(t) {
       const ctx = this.ctx;
-      // Airy filtered noise swoosh
       const noise = ctx.createBufferSource();
       noise.buffer = this._createNoiseBuffer(0.18);
 
@@ -379,7 +682,6 @@
       noise.start(t);
       noise.stop(t + 0.18);
 
-      // Card snap
       const snap = ctx.createOscillator();
       const snapGain = ctx.createGain();
       snap.type = 'triangle';
@@ -433,7 +735,6 @@
 
     _playWinNormal(t) {
       const ctx = this.ctx;
-      // Amber crystalline victory triad (D5 - F#5 - A5)
       const freqs = [587.33, 739.99, 880];
       freqs.forEach((freq, i) => {
         const start = t + i * 0.075;
@@ -453,7 +754,6 @@
 
     _playWinSlave(t) {
       const ctx = this.ctx;
-      // Dramatic Slave Upset ("下剋上") sub impact + rising crimson fanfare
       const sub = ctx.createOscillator();
       const subGain = ctx.createGain();
       sub.type = 'sine';
@@ -492,7 +792,6 @@
 
     _playLose(t) {
       const ctx = this.ctx;
-      // Dark descending dissonant impact
       const freqs = [246.94, 220, 164.81];
       freqs.forEach((freq, i) => {
         const start = t + i * 0.11;

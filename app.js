@@ -37,6 +37,7 @@
     btnRules: $('btn-rules'),
     btnSettingsHome: $('btn-settings-home'),
     btnInstallPwa: $('btn-install-pwa'),
+    btnInstallPwaLabel: $('btn-install-pwa-label'),
 
     hudGameProgress: $('hud-game-progress'),
     hudSwapHint: $('hud-swap-hint'),
@@ -485,7 +486,8 @@
   // ==================== Single-Player Match Flow ====================
   function startSinglePlayerMatch() {
     Audio.unlock();
-    Audio.startBgm();
+    Audio.setBgmUrgent(false);
+    Audio.playBgm('battle');
     clearAllTimers();
     Net.disconnect();
 
@@ -513,6 +515,8 @@
     state.opponentHandCount = state.opponentHand.length;
     state.myGraveyard = [];
     state.opponentGraveyard = [];
+    // 第 10～12 局決勝局動態加速至 1.06
+    Audio.setBgmUrgent(state.gameNumber >= 10);
     beginSingleTurn();
   }
 
@@ -738,6 +742,8 @@
   function showResultScreen({ winner, reason, myScore, opponentScore, stats, rematchVotes }) {
     clearAllTimers();
     state.phase = 'finished';
+    Audio.setBgmUrgent(false);
+    Audio.playBgm('lobby');
 
     dom.resultMyScore.textContent = String(myScore);
     dom.resultOppScore.textContent = String(opponentScore);
@@ -974,13 +980,16 @@
           state.phase = 'waiting';
           dom.displayRoomCode.textContent = state.roomCode;
           showMpPanel('waiting');
+          Audio.setBgmUrgent(false);
+          Audio.playBgm('lobby');
           return;
         }
 
         if (msg.status === 'playing') {
           closeModal(dom.modalMultiplayer);
           dom.swapOverlay.classList.add('is-hidden');
-          Audio.startBgm();
+          Audio.playBgm('battle');
+          Audio.setBgmUrgent(state.gameNumber >= 10);
           clearAllTimers();
           state.phase = 'playing';
           state.selectedIndex = null;
@@ -1056,33 +1065,74 @@
   }
 
   function initPwaInstall() {
+    const isStandalone =
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      window.navigator.standalone === true;
+
+    const markInstalled = () => {
+      dom.btnInstallPwa.disabled = true;
+      if (dom.btnInstallPwaLabel) {
+        dom.btnInstallPwaLabel.textContent = '已安裝遊戲 App';
+      }
+    };
+
+    if (isStandalone) {
+      markInstalled();
+    }
+
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       state.deferredInstallPrompt = e;
-      dom.btnInstallPwa.classList.remove('is-hidden');
+      dom.btnInstallPwa.disabled = false;
+      if (dom.btnInstallPwaLabel) {
+        dom.btnInstallPwaLabel.textContent = '安裝遊戲 App';
+      }
     });
 
     window.addEventListener('appinstalled', () => {
       state.deferredInstallPrompt = null;
-      dom.btnInstallPwa.classList.add('is-hidden');
+      markInstalled();
       showToast('《皇帝牌》已成功安裝至主畫面！');
     });
 
     dom.btnInstallPwa.addEventListener('click', async () => {
-      if (!state.deferredInstallPrompt) return;
-      state.deferredInstallPrompt.prompt();
-      try {
-        await state.deferredInstallPrompt.userChoice;
-      } catch (_) {}
-      state.deferredInstallPrompt = null;
-      dom.btnInstallPwa.classList.add('is-hidden');
+      if (state.deferredInstallPrompt) {
+        state.deferredInstallPrompt.prompt();
+        try {
+          const choice = await state.deferredInstallPrompt.userChoice;
+          if (choice && choice.outcome === 'accepted') {
+            markInstalled();
+          }
+        } catch (_) {}
+        state.deferredInstallPrompt = null;
+        return;
+      }
+      showToast('請點擊瀏覽器選單的「加入主畫面」或「安裝應用程式」');
     });
+  }
+
+  function initFirstInteractionAudio() {
+    const onFirstGesture = (e) => {
+      window.removeEventListener('pointerdown', onFirstGesture);
+      window.removeEventListener('keydown', onFirstGesture);
+      Audio.unlock();
+      // 若首次點擊本身就是進入單人對決，直接由 startSinglePlayerMatch 切入 battle 曲
+      const clickedSinglePlay = e && e.target && typeof e.target.closest === 'function'
+        && Boolean(e.target.closest('#btn-single-play'));
+      if (!clickedSinglePlay && (state.phase === 'idle' || state.phase === 'waiting')) {
+        Audio.playBgm('lobby');
+      }
+    };
+
+    window.addEventListener('pointerdown', onFirstGesture);
+    window.addEventListener('keydown', onFirstGesture);
   }
 
   function returnToHome() {
     clearAllTimers();
     Net.disconnect();
-    Audio.stopBgm();
+    Audio.setBgmUrgent(false);
+    Audio.playBgm('lobby');
     state.mode = null;
     state.phase = 'idle';
     state.roomCode = null;
@@ -1234,6 +1284,7 @@
   function init() {
     initSettingsUi();
     initPwaInstall();
+    initFirstInteractionAudio();
     bindNetworkEvents();
     bindEvents();
     checkInviteUrlParam();

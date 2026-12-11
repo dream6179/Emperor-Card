@@ -7,7 +7,7 @@
 - **純原生輕量前端**：HTML5 / CSS3 / Vanilla JS，支援 PWA 離線快取與主畫面安裝，桌面端鎖定 `100dvh` 單一視窗無捲動條、手機直式螢幕自適應防溢出。
 - **單人心理戰 AI (`ai.js`)**：模擬 `0.8s ~ 2.2s` 思考延遲，第 1 回合壓低直接出王牌機率，隨剩餘手牌減少逐步提高王牌權重。
 - **雙人即時連線 (`worker.js` + `wrangler.toml`)**：基於 Cloudflare Workers + `ECardRoom` Durable Object，**零資料庫**（無 D1 / KV），支援 WebSocket Hibernation 狀態恢復與 `ctx.storage.setAlarm()` 15 秒超時自動出牌；手牌與蓋牌完全由伺服器驗證，防 F12 偷看封包。
-- **Web Audio API 合成音效 (`audio.js`)**：純程式合成低頻懸疑 BGM 與全部遊戲音效（`select`、`lock`、`tick`、`flip`、`draw`、`swap`、`win_normal`、`win_slave`、`lose`），音量設定即時寫入 `localStorage`。
+- **Web Audio API 音訊引擎 (`audio.js`)**：使用 `fetch` + `decodeAudioData` + `AudioBufferSourceNode` 搭配獨立 `bgmGainNode` 播放外部背景音樂（`assets/bgm_lobby.mp3` 與 `assets/bgm_battle.mp3`），具備 0.6 秒平滑淡入淡出、第 10～12 局決勝局 `1.06×` 動態加速，以及音檔載入失敗自動降級為程式合成低音脈動；並完整保留所有純程式合成 SFX 音效（`select`、`lock`、`tick`、`flip`、`draw`、`swap`、`win_normal`、`win_slave`、`lose`）。
 - **兩段式防誤觸出牌 & 3D 翻牌動畫**：第一下點擊浮起 `16px` 並顯示「確認蓋牌」，再次點擊或按確認即鎖定；雙方鎖定後同步觸發 `rotateY(180deg)` 3D 翻牌。
 
 ## 檔案結構

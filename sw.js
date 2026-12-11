@@ -5,7 +5,7 @@
  * 並明確排除 WebSocket 升級請求與 /ws/、/api/ 動態連線請求。
  */
 
-const CACHE_NAME = 'emperor-card-v1';
+const CACHE_NAME = 'emperor-card-v2';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -44,9 +44,10 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Exclude non-http(s), WebSocket endpoints, and Worker API routes
+  // Exclude non-http(s), WebSocket endpoints, Worker API routes, and large lazy-loaded BGM files
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
   if (url.pathname.startsWith('/ws/') || url.pathname.startsWith('/api/')) return;
+  if (url.pathname.endsWith('.mp3')) return;
 
   // Cache-First for same-origin static assets
   if (url.origin === self.location.origin) {
@@ -54,7 +55,7 @@ self.addEventListener('fetch', (event) => {
       caches.match(request).then((cached) => {
         if (cached) return cached;
         return fetch(request).then((response) => {
-          if (response && response.ok && response.type === 'basic') {
+          if (response && response.status === 200 && response.type === 'basic') {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
           }
