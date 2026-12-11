@@ -5,7 +5,7 @@
  * 並明確排除 WebSocket 升級請求與 /ws/、/api/ 動態連線請求。
  */
 
-const CACHE_NAME = 'emperor-card-v2';
+const CACHE_NAME = 'emperor-card-v3';
 const CORE_ASSETS = [
   './',
   './index.html',

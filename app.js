@@ -1112,20 +1112,35 @@
   }
 
   function initFirstInteractionAudio() {
-    const onFirstGesture = (e) => {
-      window.removeEventListener('pointerdown', onFirstGesture);
-      window.removeEventListener('keydown', onFirstGesture);
+    const onFirstButtonClick = (e) => {
+      const targetEl = e && e.target
+        ? (e.target instanceof Element ? e.target : e.target.parentElement)
+        : null;
+
+      // 若點選「單人對決」或已進入對戰／已指定曲目，由該流程直接播對戰曲，不觸發大廳曲
+      if (state.phase === 'playing' || Audio.desiredTrack) {
+        window.removeEventListener('click', onFirstButtonClick);
+        return;
+      }
+
+      if (!targetEl) return;
+      const btn = targetEl.closest('button');
+      if (!btn) return;
+
+      if (btn.id === 'btn-single-play' || btn.id === 'btn-confirm-invite-join') {
+        window.removeEventListener('click', onFirstButtonClick);
+        return;
+      }
+
+      // 首次點擊其他按鈕（雙人連線、規則、系統設定等）：解鎖音訊並播放大廳音樂
+      window.removeEventListener('click', onFirstButtonClick);
       Audio.unlock();
-      // 若首次點擊本身就是進入單人對決，直接由 startSinglePlayerMatch 切入 battle 曲
-      const clickedSinglePlay = e && e.target && typeof e.target.closest === 'function'
-        && Boolean(e.target.closest('#btn-single-play'));
-      if (!clickedSinglePlay && (state.phase === 'idle' || state.phase === 'waiting')) {
+      if (state.phase === 'idle' || state.phase === 'waiting') {
         Audio.playBgm('lobby');
       }
     };
 
-    window.addEventListener('pointerdown', onFirstGesture);
-    window.addEventListener('keydown', onFirstGesture);
+    window.addEventListener('click', onFirstButtonClick);
   }
 
   function returnToHome() {

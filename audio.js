@@ -99,6 +99,59 @@
     });
   }
 
+  /**
+   * 自動偵測解碼後 AudioBuffer 的首尾靜音邊界，
+   * 移除 MP3 編碼開頭空白與結尾靜音，實現無縫循環播放。
+   */
+  function detectLoopBounds(audioBuffer, threshold = 0.002) {
+    if (
+      !audioBuffer ||
+      typeof audioBuffer.getChannelData !== 'function' ||
+      !audioBuffer.sampleRate ||
+      !audioBuffer.length
+    ) {
+      return null;
+    }
+
+    const channels = Math.max(1, audioBuffer.numberOfChannels || 1);
+    const channelData = [];
+    for (let c = 0; c < channels; c++) {
+      channelData.push(audioBuffer.getChannelData(c));
+    }
+
+    const len = audioBuffer.length;
+    const sr = audioBuffer.sampleRate;
+
+    let first = 0;
+    while (first < len) {
+      let peak = 0;
+      for (let c = 0; c < channels; c++) {
+        const v = Math.abs(channelData[c][first]);
+        if (v > peak) peak = v;
+      }
+      if (peak >= threshold) break;
+      first++;
+    }
+
+    let last = len - 1;
+    while (last > first) {
+      let peak = 0;
+      for (let c = 0; c < channels; c++) {
+        const v = Math.abs(channelData[c][last]);
+        if (v > peak) peak = v;
+      }
+      if (peak >= threshold) break;
+      last--;
+    }
+
+    const start = first / sr;
+    const end = Math.min(audioBuffer.duration, (last + 1) / sr);
+    if (end - start < 1.0) {
+      return { start: 0, end: audioBuffer.duration };
+    }
+    return { start, end };
+  }
+
   class SoundEngine {
     constructor() {
       this.settings = loadSettings();
@@ -118,8 +171,9 @@
       // Active BGM voice: { type: 'buffer'|'synth', trackName, fadeGain, source?, cleanup }
       this.activeBgm = null;
 
-      // Lazy-loaded decoded AudioBuffer cache
+      // Lazy-loaded decoded AudioBuffer cache & silence-trimmed loop bounds
       this.buffers = Object.create(null);
+      this.loopBounds = Object.create(null);
       this.loadingPromises = Object.create(null);
       this.failedTracks = new Set();
     }
@@ -207,8 +261,11 @@
         this.urgentMode = false;
       }
 
-      // 若同一首曲目已在播放中（或已排程切往同一首），不重頭播放
-      if (this.desiredTrack === normalized && this.activeBgm && this.activeBgm.trackName === normalized) {
+      // 若同一首曲目已在播放中或載入切換中，不重複觸發
+      if (
+        this.desiredTrack === normalized &&
+        ((this.activeBgm && this.activeBgm.trackName === normalized) || this.loadingPromises[normalized])
+      ) {
         return;
       }
 
@@ -306,6 +363,7 @@
           if (!ctx) return null;
           const audioBuffer = await decodeAudioDataCompat(ctx, arrayBuffer);
           this.buffers[trackName] = audioBuffer;
+          this.loopBounds[trackName] = detectLoopBounds(audioBuffer);
           return audioBuffer;
         } catch (_) {
           // 網路異常、檔案不存在或解碼失敗：靜默標記並降級為合成低音脈動
@@ -338,7 +396,7 @@
       if (buffer) {
         incoming = this._createBufferVoice(trackName, buffer);
       } else {
-        // 無痛降級：若目前已經是合成低音脈動，僅更新曲目標記與節奏，或平滑交叉淡入
+        // 無痛降級：若目前已經是合成低音脈動，平滑交叉淡入
         incoming = this._createFallbackSynthVoice(trackName);
       }
 
@@ -357,11 +415,20 @@
 
     _createBufferVoice(trackName, buffer) {
       const ctx = this.ctx;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
       const now = ctx.currentTime;
 
       const source = ctx.createBufferSource();
       source.buffer = buffer;
       source.loop = true;
+
+      const bounds = this.loopBounds[trackName];
+      if (bounds) {
+        source.loopStart = bounds.start;
+        source.loopEnd = bounds.end;
+      }
 
       const initialRate =
         trackName === 'battle' && this.urgentMode ? BGM_URGENT_RATE : BGM_NORMAL_RATE;
@@ -373,13 +440,14 @@
 
       source.connect(fadeGain);
       fadeGain.connect(this.bgmGainNode);
-      source.start(now);
+      source.start(now, bounds ? bounds.start : 0);
 
       return {
         type: 'buffer',
         trackName,
         source,
         fadeGain,
+        loopBounds: bounds || null,
         cleanup() {
           try {
             source.stop();
