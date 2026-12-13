@@ -30,11 +30,11 @@
   --font-sans: 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Responsive Card Dimensions */
-  --slot-w: clamp(88px, 13.5vh, 132px);
-  --slot-h: clamp(124px, 19vh, 186px);
-  --hand-w: clamp(78px, 12.2vh, 118px);
-  --hand-h: clamp(110px, 17.2vh, 166px);
+  /* Responsive Card Dimensions (use dvh so iOS Safari URL bar never overflows) */
+  --slot-w: clamp(86px, 13.2dvh, 132px);
+  --slot-h: clamp(120px, 18.6dvh, 186px);
+  --hand-w: clamp(76px, 12dvh, 118px);
+  --hand-h: clamp(106px, 16.8dvh, 166px);
 
   --radius-sm: 8px;
   --radius-md: 12px;
@@ -877,6 +877,7 @@ input {
   width: 100%;
   height: 100%;
   perspective: 950px;
+  -webkit-perspective: 950px;
   animation: slotDropIn 180ms cubic-bezier(0.2, 0.9, 0.25, 1);
 }
 
@@ -896,11 +897,14 @@ input {
   width: 100%;
   height: 100%;
   transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
   transition: transform 560ms cubic-bezier(0.22, 0.88, 0.32, 1);
+  will-change: transform;
 }
 
 .ecard-flip-shell.is-flipped .ecard-flip-inner {
   transform: rotateY(180deg);
+  -webkit-transform: rotateY(180deg);
 }
 
 .ecard-flip-side {
@@ -911,8 +915,47 @@ input {
   border-radius: 11px;
 }
 
+/* 強制正反兩面與內部所有圖騰／SVG 皆套用 backface-visibility，杜絕 iOS Safari 圖層穿透 */
+.ecard-flip-side *,
+.ecard-flip-side svg,
+.ecard-back,
+.ecard-back-frame,
+.ecard-back-lattice,
+.ecard-back-seal,
+.ecard-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* Z 軸微分離（正反面各在自身朝向 +1px），避免 WebKit Z-fighting */
+.ecard-flip-back {
+  transform: rotateY(0deg) translateZ(1px);
+  -webkit-transform: rotateY(0deg) translateZ(1px);
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 90ms linear 140ms, visibility 0s linear 230ms;
+}
+
 .ecard-flip-front {
-  transform: rotateY(180deg);
+  transform: rotateY(180deg) translateZ(1px);
+  -webkit-transform: rotateY(180deg) translateZ(1px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 90ms linear 140ms, visibility 0s linear 140ms;
+}
+
+/* 關鍵保險：進入翻開狀態後於翻牌中段徹底隱藏卡背層，確保絕無殘留或穿透 */
+.ecard-flip-shell.is-flipped .ecard-flip-back {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.ecard-flip-shell.is-flipped .ecard-flip-front {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 
 /* Card Back with Thickness & Geometric Lattice */
@@ -952,7 +995,6 @@ input {
 
 .ecard-back-seal {
   position: relative;
-  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1754,17 +1796,25 @@ input {
 
 @media (max-width: 760px) {
   :root {
-    --slot-w: clamp(78px, 21vw, 104px);
-    --slot-h: clamp(108px, 16.5vh, 144px);
-    --hand-w: clamp(64px, 18.2vw, 88px);
-    --hand-h: clamp(92px, 14.2vh, 126px);
+    --slot-w: clamp(66px, 18vw, 96px);
+    --slot-h: clamp(88px, 14dvh, 130px);
+    --hand-w: clamp(58px, 16.8vw, 84px);
+    --hand-h: clamp(82px, 12.6dvh, 116px);
+  }
+
+  .view-battle {
+    gap: 5px;
+    padding:
+      max(6px, env(safe-area-inset-top))
+      8px
+      max(6px, env(safe-area-inset-bottom));
   }
 
   .battle-hud {
     grid-template-columns: 1fr auto;
     grid-template-rows: auto auto;
-    padding: 6px 10px;
-    gap: 5px 8px;
+    padding: 5px 10px;
+    gap: 4px 8px;
   }
 
   .hud-left {
@@ -1781,7 +1831,7 @@ input {
     grid-column: 1 / 3;
     grid-row: 2 / 3;
     justify-content: space-between;
-    padding-top: 4px;
+    padding-top: 3px;
     border-top: 1px solid rgba(46, 58, 82, 0.7);
   }
 
@@ -1799,12 +1849,53 @@ input {
   }
 
   .score-value {
-    font-size: 1.18rem;
+    font-size: 1.14rem;
+  }
+
+  .battle-table {
+    padding: 6px 8px 8px;
+  }
+
+  .table-top-strip {
+    margin-bottom: 3px;
+    gap: 8px;
   }
 
   .arena-grid {
-    grid-template-columns: 58px 1fr 58px;
+    grid-template-columns: 56px 1fr 56px;
     gap: 6px;
+  }
+
+  .duel-column {
+    justify-content: space-evenly;
+    padding: 0;
+    gap: 2px;
+  }
+
+  .slot-group {
+    gap: 2px;
+  }
+
+  .slot-status {
+    font-size: 0.7rem;
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+
+  .clash-bar {
+    min-height: 30px;
+    gap: 6px;
+  }
+
+  .clash-banner {
+    padding: 4px 11px;
+    font-size: 0.76rem;
+    line-height: 1.25;
+  }
+
+  .btn-confirm {
+    padding: 6px 18px;
+    font-size: 0.86rem;
   }
 
   .graveyard {
@@ -1841,12 +1932,34 @@ input {
     height: 15px;
   }
 
+  .hand-dock {
+    padding-top: 0;
+  }
+
+  .hand-hint-row {
+    margin-bottom: 2px;
+  }
+
+  .player-hand {
+    min-height: calc(var(--hand-h) + 14px);
+    padding: 12px 6px 6px;
+  }
+
   .hand-card {
     margin: 0 -4px;
   }
 
   .hand-hint-text {
     font-size: 0.68rem;
+  }
+
+  .ecard-emblem-ring {
+    width: clamp(32px, 5.2dvh, 48px);
+    height: clamp(32px, 5.2dvh, 48px);
+  }
+
+  .ecard-title {
+    font-size: clamp(0.76rem, 1.5dvh, 0.96rem);
   }
 
   .ecard-corner-tl {
@@ -1868,12 +1981,30 @@ input {
   }
 }
 
-@media (max-height: 680px) {
+@media (max-height: 720px) and (max-width: 760px) {
   :root {
-    --slot-w: clamp(74px, 12.2vh, 102px);
-    --slot-h: clamp(102px, 17vh, 140px);
-    --hand-w: clamp(66px, 11vh, 92px);
-    --hand-h: clamp(92px, 15.2vh, 128px);
+    --slot-w: clamp(60px, 16.5vw, 84px);
+    --slot-h: clamp(78px, 13.4dvh, 108px);
+    --hand-w: clamp(54px, 15.8vw, 76px);
+    --hand-h: clamp(74px, 12dvh, 98px);
+  }
+
+  .hand-hint-row {
+    display: none;
+  }
+
+  .player-hand {
+    min-height: calc(var(--hand-h) + 12px);
+    padding: 10px 6px 4px;
+  }
+}
+
+@media (max-height: 680px) and (min-width: 761px) {
+  :root {
+    --slot-w: clamp(74px, 12.2dvh, 102px);
+    --slot-h: clamp(102px, 17dvh, 140px);
+    --hand-w: clamp(66px, 11dvh, 92px);
+    --hand-h: clamp(92px, 15.2dvh, 128px);
   }
 
   .home-panel {
@@ -1892,6 +2023,6 @@ input {
 
   .player-hand {
     padding-top: 14px;
-    padding-bottom: 2px;
+    padding-bottom: 4px;
   }
 }

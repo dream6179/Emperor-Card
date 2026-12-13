@@ -1112,6 +1112,29 @@
   }
 
   function initFirstInteractionAudio() {
+    // iOS Safari：於首次 touchend 同步喚醒硬體音訊管線（此時不啟動任何 BGM，由後續 click 決定大廳或對戰曲）
+    const onFirstTouchUnlock = () => {
+      window.removeEventListener('touchend', onFirstTouchUnlock, true);
+      if (typeof Audio.prepareIosAudio === 'function') {
+        Audio.prepareIosAudio();
+      }
+    };
+    window.addEventListener('touchend', onFirstTouchUnlock, { capture: true, passive: true });
+
+    // 若使用者切換 App 或鎖定螢幕導致 iOS AudioContext 被中斷，下次觸碰或切回前景時自動恢復
+    const resumeIfInterrupted = () => {
+      if (Audio.hasUserInteracted && Audio.ctx && Audio.ctx.state !== 'running') {
+        Audio.prepareIosAudio();
+      }
+    };
+    window.addEventListener('touchend', resumeIfInterrupted, { capture: true, passive: true });
+    window.addEventListener('click', resumeIfInterrupted, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        resumeIfInterrupted();
+      }
+    });
+
     const onFirstButtonClick = (e) => {
       const targetEl = e && e.target
         ? (e.target instanceof Element ? e.target : e.target.parentElement)

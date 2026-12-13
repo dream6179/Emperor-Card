@@ -176,11 +176,23 @@
       this.loopBounds = Object.create(null);
       this.loadingPromises = Object.create(null);
       this.failedTracks = new Set();
+      this._iosHardwareUnlocked = false;
+    }
+
+    _configureIosAudioSession() {
+      // iOS 17+ Safari：將 audioSession 設為 playback，避免實體靜音鍵把 Web Audio BGM 靜音
+      try {
+        if (global.navigator && global.navigator.audioSession) {
+          global.navigator.audioSession.type = 'playback';
+        }
+      } catch (_) {}
     }
 
     ensureContext() {
+      this._configureIosAudioSession();
+
       if (this.ctx) {
-        if (this.ctx.state === 'suspended') {
+        if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
           this.ctx.resume().catch(() => {});
         }
         return this.ctx;
@@ -208,17 +220,55 @@
     }
 
     /**
+     * 專為 iOS Safari 設計的同步硬體音訊解鎖（不主動開始播放任何 BGM）：
+     * 必須於使用者手勢同步呼叫堆疊內播放 1-sample 靜音緩衝並啟動 playback 音訊會話，
+     * 否則後續非同步 fetch + decodeAudioData 完成時 iOS 會維持靜音。
+     */
+    prepareIosAudio() {
+      this._configureIosAudioSession();
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+
+      if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+        ctx.resume().catch(() => {});
+      }
+
+      // 同步觸發 1-sample 靜音 AudioBufferSourceNode，立即喚醒 WebKit 音訊管線
+      try {
+        const silentBuf = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = silentBuf;
+        src.connect(ctx.destination);
+        src.start(0);
+      } catch (_) {}
+
+      // 舊版 iOS Safari (<17) 靜音鍵相容：首次手勢時播放極短靜音 WAV 切換硬體播放通道
+      if (!this._iosHardwareUnlocked) {
+        this._iosHardwareUnlocked = true;
+        try {
+          if (typeof global.Audio === 'function') {
+            const silentWav =
+              'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+            const tag = new global.Audio(silentWav);
+            tag.playsInline = true;
+            tag.setAttribute?.('playsinline', '');
+            tag.volume = 0.001;
+            const p = tag.play();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          }
+        } catch (_) {}
+      }
+    }
+
+    /**
      * 於首次使用者互動時呼叫：解鎖 AudioContext 並開始非同步背景載入音檔
      */
     unlock() {
       this.hasUserInteracted = true;
-      const ctx = this.ensureContext();
-      if (ctx && ctx.state === 'suspended') {
-        ctx.resume().catch(() => {});
-      }
+      this.prepareIosAudio();
 
       // 若已預定要播某首 BGM 但先前尚未解鎖，現在立即啟動
-      if (this.bgmRunning && this.desiredTrack && !this.activeBgm) {
+      if (this.bgmRunning && this.desiredTrack && !this.activeBgm && !this.loadingPromises[this.desiredTrack]) {
         this._transitionToTrack(this.desiredTrack);
       }
     }
@@ -389,6 +439,17 @@
 
       const ctx = this.ensureContext();
       if (!ctx) return;
+
+      if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+        try {
+          await ctx.resume();
+        } catch (_) {}
+      }
+
+      // 再次確認等待 resume 期間並未切換曲目或停止
+      if (seq !== this.switchSeq || !this.bgmRunning || this.desiredTrack !== trackName) {
+        return;
+      }
 
       const outgoing = this.activeBgm;
       let incoming;
