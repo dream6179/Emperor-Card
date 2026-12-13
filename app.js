@@ -836,7 +836,7 @@
       state.mode = 'multi';
       state.roomCode = code;
       dom.displayRoomCode.textContent = code;
-      const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${code}`;
+      const inviteUrl = `${window.location.origin}/?room=${code}`;
       dom.inputInviteLink.value = inviteUrl;
       showMpPanel('waiting');
       Net.connect(code, 'create');
@@ -1256,7 +1256,7 @@
       if (state.pendingInviteCode) {
         // Clear ?room= from address bar cleanly without reload
         try {
-          const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+          const cleanUrl = `${window.location.origin}/`;
           window.history.replaceState({}, '', cleanUrl);
         } catch (_) {}
         handleJoinRoom(state.pendingInviteCode);
