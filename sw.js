@@ -7,7 +7,7 @@
  * - 明確排除 WebSocket 升級、/ws/、/api/ 與延遲載入的 .mp3 音檔
  */
 
-const CACHE_NAME = 'emperor-card-v6';
+const CACHE_NAME = 'emperor-card-v7';
 const CORE_ASSETS = [
   '/',
   '/styles.css',

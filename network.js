@@ -2,16 +2,35 @@
  * 《皇帝牌》雙人連線 WebSocket 客戶端模組 (network.js)
  *
  * 對接 Cloudflare Workers + ECardRoom Durable Object：
- * - 自動偵測同源或設定中的 Worker 伺服器網址
- * - 支援建立 4 碼房號、加入房號、斷線重連與心跳保活
+ * - 固定預設連線至正式 Cloudflare Worker 伺服器
+ * - 啟動時自動清除 localStorage 殘留的舊版 serverUrl 設定
+ * - 支援 4 碼純數字房號建立、加入、斷線重連與心跳保活
  */
 
 (function (global) {
   'use strict';
 
+  const DEFAULT_SERVER_ORIGIN = 'https://emperor-card-worker.zhtttttt.workers.dev';
   const PLAYER_ID_KEY = 'emperor_card_player_id';
   const SETTINGS_KEY = 'emperor_card_settings';
-  const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const ROOM_CODE_ALPHABET = '0123456789';
+  const VALID_ROOM_CODE = /^\d{4}$/;
+
+  function cleanupLegacyServerUrl() {
+    try {
+      const raw = global.localStorage.getItem(SETTINGS_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && Object.prototype.hasOwnProperty.call(parsed, 'serverUrl')) {
+        delete parsed.serverUrl;
+        global.localStorage.setItem(SETTINGS_KEY, JSON.stringify(parsed));
+      }
+    } catch (_) {
+      // Ignore storage errors
+    }
+  }
+
+  cleanupLegacyServerUrl();
 
   function getOrCreatePlayerId() {
     try {
@@ -37,33 +56,16 @@
   }
 
   function getConfiguredServerOrigin() {
-    // 1. Check global override
-    if (global.ECARD_SERVER_URL && typeof global.ECARD_SERVER_URL === 'string') {
-      return global.ECARD_SERVER_URL.replace(/\/+$/, '');
+    if (global.ECARD_SERVER_URL && typeof global.ECARD_SERVER_URL === 'string' && global.ECARD_SERVER_URL.trim()) {
+      return global.ECARD_SERVER_URL.trim().replace(/\/+$/, '');
     }
-    // 2. Check meta tag <meta name="ecard-server-url" content="https://...">
     if (typeof document !== 'undefined') {
       const meta = document.querySelector('meta[name="ecard-server-url"]');
       if (meta && meta.content && meta.content.trim()) {
         return meta.content.trim().replace(/\/+$/, '');
       }
     }
-    // 3. Check saved custom server in localStorage settings
-    try {
-      const raw = global.localStorage.getItem(SETTINGS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.serverUrl && typeof parsed.serverUrl === 'string' && parsed.serverUrl.trim()) {
-          return parsed.serverUrl.trim().replace(/\/+$/, '');
-        }
-      }
-    } catch (_) {}
-
-    // 4. Default to same origin
-    if (global.location && global.location.origin && global.location.origin !== 'null') {
-      return global.location.origin;
-    }
-    return '';
+    return DEFAULT_SERVER_ORIGIN;
   }
 
   function toWebSocketBase(httpOrigin) {
@@ -106,9 +108,6 @@
 
     async requestNewRoomCode() {
       const origin = this.getServerOrigin();
-      if (!origin) {
-        return generateLocalRoomCode();
-      }
       try {
         const resp = await fetch(`${origin}/api/room/create`, {
           method: 'POST',
@@ -116,30 +115,26 @@
         });
         if (resp.ok) {
           const data = await resp.json();
-          if (data && data.roomCode) {
-            return String(data.roomCode).toUpperCase();
+          if (data && data.roomCode && VALID_ROOM_CODE.test(String(data.roomCode))) {
+            return String(data.roomCode);
           }
         }
       } catch (_) {
-        // Fallback to local code if worker uses direct WS create or is unreachable
+        // Fallback to local 4-digit code if HTTP request fails momentarily
       }
       return generateLocalRoomCode();
     }
 
     connect(roomCode, action = 'join') {
       this.disconnect();
-      const code = String(roomCode || '').trim().toUpperCase();
-      if (!/^[A-Z0-9]{4}$/.test(code)) {
-        this.emit('error', { message: '請輸入正確的 4 碼英數房號。' });
+      const code = String(roomCode || '').trim();
+      if (!VALID_ROOM_CODE.test(code)) {
+        this.emit('error', { message: '請輸入正確的 4 碼數字房號。' });
         return;
       }
 
       const origin = this.getServerOrigin();
       const wsBase = toWebSocketBase(origin);
-      if (!wsBase) {
-        this.emit('error', { message: '尚未設定連線伺服器位址，請於系統設定填入 Cloudflare Worker 網址。' });
-        return;
-      }
 
       this.roomCode = code;
       this.manualClose = false;
@@ -150,7 +145,7 @@
       try {
         socket = new WebSocket(wsUrl);
       } catch (err) {
-        this.emit('error', { message: '無法建立 WebSocket 連線，請確認伺服器設定。' });
+        this.emit('error', { message: '無法建立即時連線，請確認網路狀態後再試。' });
         return;
       }
 
@@ -163,7 +158,7 @@
             socket.close();
           } catch (_) {}
           this.emit('error', {
-            message: '連線逾時。請確認 Cloudflare Worker 後端已部署，或在「系統設定」填寫 Worker 伺服器網址。',
+            message: '連線逾時，請確認網路狀態後再重試。',
           });
         }
       }, 7000);
@@ -189,7 +184,7 @@
         clearTimeout(connectTimeout);
         if (!opened) {
           this.emit('error', {
-            message: '無法連上對戰房間（房間不存在、已滿，或尚未部署 Cloudflare Worker 伺服器）。',
+            message: '無法連上對戰房間（房號不存在、房間已滿或網路連線異常）。',
           });
         }
       });

@@ -106,7 +106,6 @@
     valBgm: $('val-bgm'),
     sliderSfx: $('slider-sfx'),
     valSfx: $('val-sfx'),
-    inputServerUrl: $('input-server-url'),
 
     modalLeave: $('modal-leave'),
     leaveModalDesc: $('leave-modal-desc'),
@@ -848,9 +847,9 @@
 
   function handleJoinRoom(code) {
     Audio.unlock();
-    const normalized = String(code || '').trim().toUpperCase();
-    if (!/^[A-Z0-9]{4}$/.test(normalized)) {
-      showMpError('請輸入 4 碼英數字房號（例如 A7K9）。');
+    const normalized = String(code || '').trim().replace(/\D/g, '');
+    if (!/^\d{4}$/.test(normalized)) {
+      showMpError('請輸入 4 碼數字房號（例如 4829）。');
       return;
     }
     showMpError('');
@@ -1028,13 +1027,6 @@
     dom.sliderSfx.value = String(sfxPct);
     dom.valSfx.textContent = `${sfxPct}%`;
 
-    try {
-      const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-      if (saved.serverUrl) {
-        dom.inputServerUrl.value = saved.serverUrl;
-      }
-    } catch (_) {}
-
     dom.sliderBgm.addEventListener('input', (e) => {
       Audio.unlock();
       const val = Number(e.target.value);
@@ -1051,16 +1043,6 @@
 
     dom.sliderSfx.addEventListener('change', () => {
       Audio.play('select');
-    });
-
-    dom.inputServerUrl.addEventListener('change', (e) => {
-      const clean = e.target.value.trim().replace(/\/+$/, '');
-      e.target.value = clean;
-      try {
-        const existing = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-        localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...existing, serverUrl: clean }));
-        showToast(clean ? '已儲存連線伺服器位址' : '已重設為同源連線伺服器');
-      } catch (_) {}
     });
   }
 
@@ -1183,8 +1165,8 @@
   function checkInviteUrlParam() {
     const params = new URLSearchParams(window.location.search);
     const room = params.get('room');
-    if (room && /^[A-Za-z0-9]{4}$/.test(room.trim())) {
-      openInviteConfirmModal(room.trim().toUpperCase());
+    if (room && /^\d{4}$/.test(room.trim())) {
+      openInviteConfirmModal(room.trim());
     }
   }
 
@@ -1232,7 +1214,7 @@
       handleJoinRoom(dom.inputRoomCode.value);
     });
     dom.inputRoomCode.addEventListener('input', (e) => {
-      e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+      e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
     });
     dom.btnCopyInvite.addEventListener('click', async () => {
       const link = dom.inputInviteLink.value;

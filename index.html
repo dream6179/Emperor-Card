@@ -306,12 +306,13 @@
               <input
                 id="input-room-code"
                 type="text"
+                inputmode="numeric"
+                pattern="[0-9]*"
                 maxlength="4"
                 autocomplete="off"
-                autocapitalize="characters"
                 spellcheck="false"
-                placeholder="輸入 4 碼房號"
-                aria-label="4 碼房號"
+                placeholder="輸入 4 碼數字房號"
+                aria-label="4 碼數字房號"
               />
               <button type="submit" class="btn btn-secondary">加入房間</button>
             </form>
@@ -464,14 +465,6 @@
           <span class="btn-icon" aria-hidden="true">＋</span>
           <span id="btn-install-pwa-label">安裝遊戲 App</span>
         </button>
-
-        <details class="advanced-settings">
-          <summary>連線伺服器設定（進階）</summary>
-          <div class="advanced-body">
-            <label for="input-server-url" class="advanced-label">Cloudflare Worker 網址（留空代表使用同源伺服器）</label>
-            <input id="input-server-url" type="url" placeholder="https://emperor-card-worker.yourname.workers.dev" />
-          </div>
-        </details>
 
         <button type="button" class="btn btn-primary btn-block" data-close-modal="modal-settings">完成</button>
       </div>

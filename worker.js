@@ -14,13 +14,13 @@ const SWAP_BANNER_DELAY_MS = 1800;
 const DISCONNECT_GRACE_MS = 6000;
 const ROOM_IDLE_CLEANUP_MS = 30 * 60 * 1000;
 
-const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const VALID_ROOM_CODE = /^[A-Z0-9]{4}$/;
+const ROOM_CODE_ALPHABET = '0123456789';
+const VALID_ROOM_CODE = /^\d{4}$/;
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Headers': 'Content-Type, Upgrade',
 };
 
 function jsonResponse(data, status = 200) {
@@ -149,12 +149,12 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
-    if (pathname === '/api/health') {
-      return jsonResponse({ ok: true, service: 'emperor-card', timestamp: Date.now() });
+    if (request.method === 'GET' && (pathname === '/' || pathname === '/health' || pathname === '/api/health')) {
+      return jsonResponse({ ok: true, service: 'emperor-card-worker', timestamp: Date.now() });
     }
 
     if (pathname === '/api/room/create' && request.method === 'POST') {
-      // Find an available 4-char room code
+      // Find an available 4-digit room code
       for (let attempt = 0; attempt < 8; attempt++) {
         const roomCode = generateRoomCode();
         const id = env.ECARD_ROOM.idFromName(roomCode);
@@ -168,9 +168,9 @@ export default {
       return jsonResponse({ roomCode: generateRoomCode() });
     }
 
-    const statusMatch = pathname.match(/^\/api\/room\/([A-Za-z0-9]{4})$/);
+    const statusMatch = pathname.match(/^\/api\/room\/(\d{4})$/);
     if (statusMatch && request.method === 'GET') {
-      const code = statusMatch[1].toUpperCase();
+      const code = statusMatch[1];
       const id = env.ECARD_ROOM.idFromName(code);
       const stub = env.ECARD_ROOM.get(id);
       const resp = await stub.fetch(new Request(`https://ecard.internal/internal/status?code=${code}`));
@@ -178,9 +178,9 @@ export default {
       return jsonResponse(data);
     }
 
-    const wsMatch = pathname.match(/^\/ws\/room\/([A-Za-z0-9]{4})$/);
+    const wsMatch = pathname.match(/^\/ws\/room\/(\d{4})$/);
     if (wsMatch) {
-      const code = wsMatch[1].toUpperCase();
+      const code = wsMatch[1];
       if (!VALID_ROOM_CODE.test(code)) {
         return jsonResponse({ error: 'INVALID_ROOM_CODE' }, 400);
       }
